@@ -5,10 +5,6 @@
 
 ---
 
-## 🏆 Hackathon Submission — Event-Driven Congestion Track
-
-**Team:** ASTER Intelligence  
-**Theme:** Event-Driven Congestion (Planned & Unplanned)  
 **City:** Bengaluru, Karnataka  
 **Dataset:** 8,173 real traffic events · Nov 2025 – Apr 2026 (ASTRAM system)
 
