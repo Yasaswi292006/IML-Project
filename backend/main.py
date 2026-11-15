@@ -1,6 +1,7 @@
 import os
 import sys
 import json
+import time
 import joblib
 import io
 import csv
@@ -24,6 +25,11 @@ from src.preprocessing.data_loader import (
 )
 from src.features.feature_engineering import build_features, encode_for_model
 from src.recommendation.engine import generate_response_plan, plan_to_dict
+from backend.gemini_service import (
+    generate_broadcast_advisories,
+    get_gemini_api_key,
+    save_gemini_api_key
+)
 
 app = FastAPI(title="ASTER Bengaluru Traffic Intelligence API", version="2.0.0")
 
@@ -878,11 +884,17 @@ def predict_incident(req: PredictRequest):
         }
     ]
 
-    # Public advisories
-    cause_title = req.cause.replace("_", " ").title()
-    wa_text = f"🚨 *Traffic Alert - {req.corridor}*\nCause: {cause_title}\nImpact: {pred_tier} (Est. Duration: {round(predicted_duration_minutes)} min)\nRecommended Police Dispatch: {current_allocation} Officers\nSource: ASTER Intelligence"
-    vms_text = f"CAUTION: {cause_title[:10].upper()} ON {req.corridor[:10].upper()} - EXPECT DELAYS"
-    tw_text = f"🚨 {pred_tier} Impact Alert: {cause_title} on {req.corridor}. Police deployed ({current_allocation} officers). Est. clear: {predicted_end_str.split(' ')[-1]}. Use bypass routes. #BlrTraffic #ASTER"
+    # Public broadcast advisories synthesized via Google Gemini LLM / Tactical Engine
+    advisories = generate_broadcast_advisories(
+        corridor=req.corridor,
+        cause=req.cause,
+        impact_tier=pred_tier,
+        predicted_duration_minutes=predicted_duration_minutes,
+        predicted_end_str=predicted_end_str,
+        officers_deployed=current_allocation,
+        barricades=barricades,
+        routes=routes
+    )
 
     return {
         "predicted_tier": pred_tier,
@@ -909,11 +921,7 @@ def predict_incident(req: PredictRequest):
         "predicted_eis": round(predicted_eis, 4),
         "predicted_priority": predicted_priority,
         "dataset_predictions": dataset_predictions,
-        "broadcast_advisories": {
-            "whatsapp": wa_text,
-            "vms": vms_text,
-            "twitter": tw_text
-        }
+        "broadcast_advisories": advisories
     }
 
 
@@ -1537,18 +1545,22 @@ def plan_pre_event(req: PreEventPlanRequest):
         {"time": "Egress / Conclusion", "action": "Initiate phased dispersal protocol; hold intersecting cross-traffic until major pedestrian dispersal clears."}
     ]
 
-    cause_title = req.event_cause.replace("_", " ").title()
-    wa_advisory = (
-        f"🚨 *BTP PRE-EVENT TRAFFIC ADVISORY*\n"
-        f"Event: {req.description}\n"
-        f"Corridor: {req.corridor} near {req.junction}\n"
-        f"Expected Crowd: {crowd:,}\n"
-        f"Closure: {'Full Road Closure in effect' if req.requires_road_closure else 'Traffic slow; alternate routes advised'}\n"
-        f"Deployed Force: {recommended_officers} Officers\n"
-        f"ASTER Intelligence System"
+    # Public broadcast advisories synthesized via Google Gemini LLM / Tactical Engine
+    try:
+        duration_mins = max(30.0, round((end_dt - start_dt).total_seconds() / 60.0, 1))
+    except Exception:
+        duration_mins = 180.0
+
+    advisories = generate_broadcast_advisories(
+        corridor=req.corridor,
+        cause=req.event_cause or req.event_type,
+        impact_tier=pred_tier,
+        predicted_duration_minutes=duration_mins,
+        predicted_end_str=str(end_dt),
+        officers_deployed=recommended_officers,
+        barricades=barricades,
+        routes=routes
     )
-    vms_advisory = f"PLANNED EVENT ON {req.corridor.upper()}: USE RADIAL BYPASS"
-    tw_advisory = f"🚨 Traffic Alert: Planned {cause_title} on {req.corridor} on {start_date_str}. {recommended_officers} officers deployed. Please follow diversions. #BlrTraffic #BTP"
 
     return {
         "status": "success",
@@ -1571,11 +1583,7 @@ def plan_pre_event(req: PreEventPlanRequest):
         "nearest_junction": nearest_junc,
         "barricades": barricades,
         "routes": routes,
-        "broadcast_advisories": {
-            "whatsapp": wa_advisory,
-            "vms": vms_advisory,
-            "twitter": tw_advisory
-        }
+        "broadcast_advisories": advisories
     }
 
 
@@ -1624,6 +1632,122 @@ def save_pre_event(record: Dict[str, Any]):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to save record to ASTRAM database: {str(e)}")
+
+
+@app.post("/api/incident/commit-and-retrain")
+def commit_incident_and_retrain(payload: Dict[str, Any]):
+    """
+    Accepts full 46-column data for a resolved incident from the Predict & Respond tab,
+    appends it to bengaluru_traffic_events.csv, updates in-memory tables, and optionally
+    triggers model retraining.
+    """
+    global df_events
+    try:
+        now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+        evt_id = payload.get("id") or f"BTP-{int(time.time())}"
+        
+        # Assemble complete 46-column ASTRAM schema
+        record_46 = {
+            "id": evt_id,
+            "event_type": payload.get("event_type", "unplanned"),
+            "latitude": float(payload.get("latitude") or payload.get("custom_lat", 12.9716)),
+            "longitude": float(payload.get("longitude") or payload.get("custom_lng", 77.5946)),
+            "endlatitude": float(payload.get("endlatitude") or payload.get("latitude") or 12.9716),
+            "endlongitude": float(payload.get("endlongitude") or payload.get("longitude") or 77.5946),
+            "address": payload.get("address", "Bengaluru Traffic Junction"),
+            "end_address": payload.get("end_address") or payload.get("address", "Bengaluru Traffic Junction"),
+            "event_cause": payload.get("event_cause") or payload.get("cause", "others"),
+            "requires_road_closure": bool(payload.get("requires_road_closure", False)),
+            "start_datetime": payload.get("start_datetime") or f"{payload.get('date_str', time.strftime('%Y-%m-%d'))} {payload.get('hour', 9):02d}:{payload.get('minute', 0):02d}:00",
+            "end_datetime": payload.get("closed_datetime") or payload.get("end_datetime") or now_str,
+            "status": payload.get("status", "closed"),
+            "authenticated": "true",
+            "modified_datetime": now_str,
+            "map_file": "",
+            "direction": payload.get("direction", "both"),
+            "description": payload.get("description", "Incident recorded via ASTER tactical portal."),
+            "veh_type": payload.get("veh_type") or payload.get("vehicle_type", "unknown"),
+            "veh_no": payload.get("veh_no", "KA-01-XX-0000"),
+            "corridor": payload.get("corridor", "Non-corridor"),
+            "priority": payload.get("priority", "Medium"),
+            "cargo_material": payload.get("cargo_material", "none"),
+            "reason_breakdown": payload.get("reason_breakdown", "none"),
+            "age_of_truck": payload.get("age_of_truck", ""),
+            "created_date": payload.get("created_date", time.strftime("%Y-%m-%d")),
+            "route_path": "",
+            "client_id": "BTP-PORTAL",
+            "created_by_id": payload.get("kgid", "BTP-OFFICER"),
+            "last_modified_by_id": payload.get("kgid", "BTP-OFFICER"),
+            "assigned_to_police_id": payload.get("assigned_to_police_id", "BTP-DISPATCH-01"),
+            "citizen_accident_id": "",
+            "comment": payload.get("comment", "Officer verified and cleared scene."),
+            "police_station": payload.get("police_station", "Madiwala"),
+            "meta_data": "{}",
+            "kgid": payload.get("kgid", "KGID-88401"),
+            "resolved_at_address": payload.get("resolved_at_address") or payload.get("address", "Bengaluru"),
+            "resolved_at_latitude": float(payload.get("latitude") or payload.get("custom_lat", 12.9716)),
+            "resolved_at_longitude": float(payload.get("longitude") or payload.get("custom_lng", 77.5946)),
+            "closed_by_id": payload.get("kgid", "BTP-OFFICER"),
+            "closed_datetime": payload.get("closed_datetime") or now_str,
+            "resolved_by_id": payload.get("kgid", "BTP-OFFICER"),
+            "resolved_datetime": payload.get("closed_datetime") or now_str,
+            "gba_identifier": "BTP-ASTRAM",
+            "zone": payload.get("zone", "Central Zone 1"),
+            "junction": payload.get("junction", "SilkBoardJunc")
+        }
+
+        # 1. Append to raw bengaluru_traffic_events.csv
+        raw_p = os.path.join(DATA_DIR, "bengaluru_traffic_events.csv")
+        row_df = pd.DataFrame([record_46])
+        if os.path.exists(raw_p):
+            row_df[ASTRAM_46_COLUMNS].to_csv(raw_p, mode="a", header=False, index=False)
+
+        # 2. Append to processed_dataset.csv
+        data_p = os.path.join(MODELS_DIR, "processed_dataset.csv")
+        if os.path.exists(data_p):
+            row_df.to_csv(data_p, mode="a", header=False, index=False)
+
+        # 3. Append to in-memory DataFrame
+        if df_events is not None:
+            new_event_row = row_df.copy()
+            new_event_row["start_datetime"] = pd.to_datetime(new_event_row["start_datetime"], errors="coerce")
+            new_event_row["hour"] = new_event_row["start_datetime"].dt.hour
+            new_event_row["impact_tier"] = "High" if str(record_46.get("priority", "")).lower() == "high" else "Medium"
+            new_event_row["latitude"] = pd.to_numeric(new_event_row["latitude"], errors="coerce").fillna(12.9716)
+            new_event_row["longitude"] = pd.to_numeric(new_event_row["longitude"], errors="coerce").fillna(77.5946)
+            df_events = pd.concat([df_events, new_event_row], ignore_index=True)
+
+        total_now = len(df_events) if df_events is not None else 8180
+
+        # 4. Optional Background Retraining
+        retrain_triggered = False
+        if payload.get("retrain", True):
+            retrain_triggered = True
+            def _async_retrain():
+                try:
+                    import subprocess
+                    py_exe = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
+                    if not os.path.exists(py_exe):
+                        py_exe = "python"
+                    bench_script = os.path.join(ROOT, "src", "modeling", "benchmark_models.py")
+                    subprocess.run([py_exe, bench_script], check=True)
+                    print("[OK] Asynchronous model retrain completed with new event.")
+                except Exception as ex:
+                    print(f"[WARN] Async retrain notice: {ex}")
+
+            import threading
+            threading.Thread(target=_async_retrain, daemon=True).start()
+
+        return {
+            "status": "success",
+            "message": f"Incident '{evt_id}' committed successfully with all 46 columns to BTP dataset.",
+            "event_id": evt_id,
+            "total_events_now": total_now,
+            "retrain_triggered": retrain_triggered,
+            "columns_satisfied": len(ASTRAM_46_COLUMNS)
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to commit incident: {str(e)}")
 
 
 @app.get("/api/pre-events")
@@ -1753,6 +1877,60 @@ def get_model_performance():
         "arena": arena,
         "top_features": fi_list
     }
+
+
+# ─────────────────────────────────────────────────────────────────
+# Multi-Channel Citizen Broadcast Advisories (Google Gemini LLM)
+# ─────────────────────────────────────────────────────────────────
+
+class SaveGeminiKeyRequest(BaseModel):
+    api_key: str
+
+class RegenerateAdvisoriesRequest(BaseModel):
+    corridor: str
+    cause: str
+    impact_tier: str
+    predicted_duration_minutes: float = 45.0
+    predicted_end_str: str = ""
+    officers_deployed: int = 4
+    barricades: Optional[List[Dict[str, Any]]] = None
+    routes: Optional[List[Dict[str, Any]]] = None
+    gemini_api_key: Optional[str] = None
+
+@app.get("/api/advisories/status")
+def get_advisories_status():
+    key = get_gemini_api_key()
+    has_key = bool(key and len(key.strip()) > 5)
+    return {
+        "gemini_configured": has_key,
+        "key_preview": f"{key[:4]}...{key[-4:]}" if has_key else "",
+        "active_provider": "Google Gemini (gemini-2.0-flash)" if has_key else "ASTER Tactical Rules Engine",
+        "llm_model": "gemini-2.0-flash" if has_key else "tactical-rules",
+        "description": "Google Gemini Generative AI active for citizen broadcast advisories" if has_key else "High-fidelity deterministic BTP tactical engine active (Add GEMINI_API_KEY for live LLM)"
+    }
+
+@app.post("/api/advisories/save-key")
+def save_advisories_key(req: SaveGeminiKeyRequest):
+    key = req.api_key.strip()
+    if not key or len(key) < 8:
+        raise HTTPException(status_code=400, detail="Invalid API key format")
+    saved = save_gemini_api_key(key)
+    return {"status": "success" if saved else "error", "gemini_configured": saved}
+
+@app.post("/api/advisories/regenerate")
+def regenerate_advisories(req: RegenerateAdvisoriesRequest):
+    advisories = generate_broadcast_advisories(
+        corridor=req.corridor,
+        cause=req.cause,
+        impact_tier=req.impact_tier,
+        predicted_duration_minutes=req.predicted_duration_minutes,
+        predicted_end_str=req.predicted_end_str,
+        officers_deployed=req.officers_deployed,
+        barricades=req.barricades,
+        routes=req.routes,
+        api_key_override=req.gemini_api_key
+    )
+    return {"status": "success", "broadcast_advisories": advisories}
 
 
 from fastapi.staticfiles import StaticFiles

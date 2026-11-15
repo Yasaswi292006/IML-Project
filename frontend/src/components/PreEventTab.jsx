@@ -651,7 +651,7 @@ export default function PreEventTab({ config, apiKey }) {
   const mapRoutes = useMemo(() => simulationResult?.routes || [], [simulationResult?.routes]);
 
   return (
-    <div style={{ maxWidth: "1500px", margin: "0 auto", paddingBottom: "60px", display: "flex", flexDirection: "column", gap: "28px" }}>
+    <div style={{ width: "100%", paddingBottom: "60px", display: "flex", flexDirection: "column", gap: "28px" }}>
       {/* Floating Notifications */}
       {mapSyncToast && (
         <div style={{

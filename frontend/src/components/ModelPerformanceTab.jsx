@@ -384,16 +384,16 @@ export default function ModelPerformanceTab() {
                   Winner: Gradient Boosting Classifier (GBM)
                 </div>
                 <div style={{ fontSize: "0.82rem", color: "var(--text-secondary)", marginTop: "2px" }}>
-                  Outperformed Linear, Decision Tree, and Bagging models with highest F1-Macro (0.6871) & 69.17% Test Accuracy under zero post-dispatch leakage.
+                  Outperformed Linear, Decision Tree, and Bagging models with balanced F1-Macro ({(track1Data["Gradient Boosting (GBM)"]?.f1_macro || 0.6871).toFixed(4)}) & {((track1Data["Gradient Boosting (GBM)"]?.accuracy || 0.6917) * 100).toFixed(2)}% Test Accuracy under zero post-dispatch leakage.
                 </div>
               </div>
             </div>
             <div style={{ display: "flex", gap: "10px" }}>
               <div className="metric-badge" style={{ background: "rgba(16, 185, 129, 0.2)", color: "#34D399", padding: "6px 12px", borderRadius: "8px", fontWeight: "700", fontSize: "0.85rem" }}>
-                69.17% Accuracy
+                {((track1Data["Gradient Boosting (GBM)"]?.accuracy || 0.6917) * 100).toFixed(2)}% Accuracy
               </div>
               <div className="metric-badge" style={{ background: "rgba(59, 130, 246, 0.2)", color: "#60A5FA", padding: "6px 12px", borderRadius: "8px", fontWeight: "700", fontSize: "0.85rem" }}>
-                0.8437 AUC-ROC
+                {(track1Data["Gradient Boosting (GBM)"]?.auc_roc || 0.8437).toFixed(4)} AUC-ROC
               </div>
             </div>
           </div>

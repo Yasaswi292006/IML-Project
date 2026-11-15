@@ -3,9 +3,12 @@ import {
   AlertCircle, Shield, Navigation, Users, Share2, CheckCircle2,
   ChevronRight, Copy, MapPin, Calendar, Clock, AlertTriangle, RotateCcw,
   Sparkles, Layers, ArrowRight, Activity, Zap, Check, Compass, Sliders,
-  Minimize2, Maximize2, Eye, EyeOff
+  Minimize2, Maximize2, Eye, EyeOff, Radio, Volume2, RefreshCw, Key,
+  MessageSquare, X, ExternalLink, Database, Cpu, FileText, CheckCheck
 } from 'lucide-react';
 import GoogleMapComponent, { isInBengaluru, BENGALURU_BOUNDS } from './GoogleMapComponent';
+
+const API_BASE = "http://127.0.0.1:8000";
 
 // ─────────────────────────────────────────────────────────────────
 // Preset Scenario Test Cases for Immediate Testing & Auto-Prediction
@@ -174,12 +177,33 @@ export default function PredictTab({ config, apiKey }) {
   const [address, setAddress] = useState("Hosur Road near Silk Board Flyover Junction, Madiwala, Bengaluru");
   const [lat, setLat] = useState(12.917600);
   const [lng, setLng] = useState(77.624400);
+  const [timingMode, setTimingMode] = useState("now"); // "now" = live automatic clock | "custom" = past/scheduled manual date & time
   const [dateStr, setDateStr] = useState("2026-03-15");
   const [hour, setHour] = useState(9);
   const [minute, setMinute] = useState(15);
   const [roadClosure, setRoadClosure] = useState(true);
   const [weatherMultiplier, setWeatherMultiplier] = useState(1.0);
   const [description, setDescription] = useState("3-vehicle pileup blocking 2 center lanes on northbound Hosur Road approaching Silk Board flyover.");
+
+  // Helper to sync state to exact current real-time clock
+  const syncToCurrentDateTime = () => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    setDateStr(`${year}-${month}-${day}`);
+    setHour(now.getHours());
+    setMinute(now.getMinutes());
+  };
+
+  // Keep live time updated automatically when in "now" mode
+  useEffect(() => {
+    if (timingMode === "now") {
+      syncToCurrentDateTime();
+      const timer = setInterval(syncToCurrentDateTime, 30000);
+      return () => clearInterval(timer);
+    }
+  }, [timingMode]);
 
   // Operational State
   const [activePresetId, setActivePresetId] = useState("tc_silk_board_crash");
@@ -191,6 +215,100 @@ export default function PredictTab({ config, apiKey }) {
   const [mapSyncLoading, setMapSyncLoading] = useState(false);
   const [syncedNotification, setSyncedNotification] = useState(null);
   const [mapCollapsed, setMapCollapsed] = useState(false);
+  const [isRegeneratingAdvisories, setIsRegeneratingAdvisories] = useState(false);
+  const [showKeyModal, setShowKeyModal] = useState(false);
+  const [inputKey, setInputKey] = useState('');
+  const [keySaveMsg, setKeySaveMsg] = useState('');
+  const [geminiStatus, setGeminiStatus] = useState(null);
+
+  // ASTRAM 46-Column Ingestion & Continuous Model Retraining State
+  const [showCommitPrompt, setShowCommitPrompt] = useState(false);
+  const [showCommitModal, setShowCommitModal] = useState(false);
+  const [commitSubmitting, setCommitSubmitting] = useState(false);
+  const [commitSuccessData, setCommitSuccessData] = useState(null);
+
+  // Leftover Police Fields for complete 46 ASTRAM columns
+  const [officerKgid, setOfficerKgid] = useState("KGID-94812");
+  const [vehNo, setVehNo] = useState("KA-04-MF-8821");
+  const [incidentStatus, setIncidentStatus] = useState("closed");
+  const [closedDateTime, setClosedDateTime] = useState("");
+  const [policeComment, setPoliceComment] = useState("Vehicle removed to roadside shoulder. Traffic flow restored; signal phasing adjusted for backlog flush.");
+  const [reasonBreakdown, setReasonBreakdown] = useState("Mechanical Transmission Failure");
+  const [cargoMaterial, setCargoMaterial] = useState("None (Passenger Vehicle)");
+  const [assignedPoliceId, setAssignedPoliceId] = useState("BTP-PATROL-04");
+  const [triggerRetrain, setTriggerRetrain] = useState(true);
+
+  const fetchGeminiStatus = () => {
+    fetch(`${API_BASE}/api/advisories/status`)
+      .then(r => r.json())
+      .then(d => setGeminiStatus(d))
+      .catch(err => console.error("Error fetching advisories status:", err));
+  };
+
+  useEffect(() => {
+    fetchGeminiStatus();
+  }, []);
+
+  const handleRegenerateAdvisories = async () => {
+    if (!result) return;
+    setIsRegeneratingAdvisories(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/advisories/regenerate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          corridor: corridor || result.corridor || "Outer Ring Road",
+          cause: cause || result.cause || "accident",
+          impact_tier: result.predicted_tier || "Medium",
+          predicted_duration_minutes: result.predicted_duration_minutes || 45.0,
+          predicted_end_str: result.predicted_end_datetime || "",
+          officers_deployed: result.officers_deployed || 4,
+          barricades: result.barricades || [],
+          routes: result.routes || []
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.broadcast_advisories) {
+          setResult(prev => ({
+            ...prev,
+            broadcast_advisories: data.broadcast_advisories
+          }));
+        }
+      }
+    } catch (err) {
+      console.error("Advisories regeneration error:", err);
+    } finally {
+      setIsRegeneratingAdvisories(false);
+    }
+  };
+
+  const handleSaveGeminiKey = async () => {
+    if (!inputKey || inputKey.trim().length < 8) {
+      setKeySaveMsg("Please enter a valid Gemini API key");
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE}/api/advisories/save-key`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ api_key: inputKey.trim() })
+      });
+      const data = await res.json();
+      if (data.status === "success") {
+        setKeySaveMsg("✓ Gemini API key saved! Ready to generate with Google LLM.");
+        fetchGeminiStatus();
+        setTimeout(() => {
+          setShowKeyModal(false);
+          setKeySaveMsg('');
+        }, 1500);
+      } else {
+        setKeySaveMsg("Failed to save key.");
+      }
+    } catch (e) {
+      setKeySaveMsg("Error saving key: " + e.message);
+    }
+  };
 
   // When corridor changes, populate smart defaults from dataset metadata
   const handleCorridorChange = (newCorridor) => {
@@ -295,8 +413,10 @@ export default function PredictTab({ config, apiKey }) {
       });
       const data = await resp.json();
       setResult(data);
+      return data;
     } catch (e) {
       console.error("Prediction error:", e);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -313,7 +433,7 @@ export default function PredictTab({ config, apiKey }) {
       return;
     }
     setValidationErrors([]);
-    await executePrediction({
+    const predResult = await executePrediction({
       corridor,
       cause,
       event_type: eventType,
@@ -332,11 +452,83 @@ export default function PredictTab({ config, apiKey }) {
       weather_multiplier: parseFloat(weatherMultiplier),
       description
     });
+
+    if (predResult) {
+      // Auto-compute estimated clearance time for the 46-column record
+      const durationMins = predResult.predicted_duration_minutes || 48;
+      const startH = parseInt(hour) || 9;
+      const startM = parseInt(minute) || 0;
+      const totalMins = startH * 60 + startM + Math.round(durationMins);
+      const endH = Math.floor(totalMins / 60) % 24;
+      const endM = totalMins % 60;
+      setClosedDateTime(`${dateStr} ${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}:00`);
+
+      // Pop up the box on the window asking to commit to dataset & train model
+      setShowCommitPrompt(true);
+    }
+  };
+
+  const handleCommitIncident = async () => {
+    setCommitSubmitting(true);
+    try {
+      const payload = {
+        corridor,
+        cause,
+        event_type: eventType,
+        priority,
+        veh_type: vehType,
+        police_station: policeStation,
+        junction,
+        zone,
+        address,
+        latitude: parseFloat(lat),
+        longitude: parseFloat(lng),
+        endlatitude: parseFloat(lat),
+        endlongitude: parseFloat(lng),
+        date_str: dateStr,
+        hour: parseInt(hour),
+        minute: parseInt(minute),
+        requires_road_closure: roadClosure,
+        description,
+
+        // Leftover police officer fields satisfying all 46 ASTRAM columns
+        kgid: officerKgid.trim() || "KGID-94812",
+        veh_no: vehNo.trim() || "KA-01-XX-0000",
+        status: incidentStatus,
+        closed_datetime: closedDateTime.trim() || undefined,
+        comment: policeComment.trim() || "Officer verified and cleared scene.",
+        reason_breakdown: reasonBreakdown,
+        cargo_material: cargoMaterial,
+        assigned_to_police_id: assignedPoliceId.trim() || "BTP-DISPATCH-01",
+        retrain: triggerRetrain
+      };
+
+      const res = await fetch(`${API_BASE}/api/incident/commit-and-retrain`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || `Server returned ${res.status}`);
+      }
+
+      const data = await res.json();
+      setCommitSuccessData(data);
+      setShowCommitModal(false);
+      setShowCommitPrompt(false);
+    } catch (err) {
+      alert("Error committing incident to dataset: " + err.message);
+    } finally {
+      setCommitSubmitting(false);
+    }
   };
 
   // Apply a scenario test case immediately (auto-fill & run prediction)
   const applyPresetTestCase = (tc) => {
     setActivePresetId(tc.id);
+    setTimingMode("custom");
     setCorridor(tc.corridor);
     setCause(tc.cause);
     setEventType(tc.eventType);
@@ -386,6 +578,8 @@ export default function PredictTab({ config, apiKey }) {
 
   const handleReset = () => {
     handleCorridorChange("Hosur Road");
+    setTimingMode("now");
+    syncToCurrentDateTime();
     setCause("vehicle_breakdown");
     setEventType("unplanned");
     setPriority("High");
@@ -447,7 +641,14 @@ export default function PredictTab({ config, apiKey }) {
 
   // Shared Incident Form Renderer for both Split View (2-column inputs) and Wide View (multi-column grid)
   const renderIncidentForm = (isWide = false) => (
-    <div className="metric-card" style={{ padding: "18px 20px" }}>
+    <div className="metric-card" style={{
+      padding: "18px 20px",
+      height: isWide ? "auto" : "100%",
+      display: "flex",
+      flexDirection: "column",
+      boxSizing: "border-box",
+      marginBottom: 0
+    }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px", borderBottom: "1px solid rgba(255,255,255,0.08)", paddingBottom: "10px" }}>
         <h3 style={{ fontSize: "0.98rem", fontWeight: "700", display: "flex", alignItems: "center", gap: "8px", margin: 0 }}>
           <span>🚨</span> ASTRAM Incident Parameters
@@ -561,18 +762,137 @@ export default function PredictTab({ config, apiKey }) {
           <input type="number" step="0.000001" className="form-select" value={lng} onChange={(e) => setLng(parseFloat(e.target.value))} />
         </div>
 
+        {/* Incident Occurrence Timing Mode Selector */}
+        <div className="form-group" style={{ gridColumn: "1 / -1", margin: "4px 0 0 0" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
+            <label className="form-label" style={{ fontSize: "0.76rem", margin: 0, fontWeight: "700" }}>
+              Incident Occurrence Timing
+            </label>
+            {timingMode === "now" ? (
+              <span style={{ color: "#10B981", fontSize: "0.72rem", fontWeight: "700", display: "flex", alignItems: "center", gap: "4px" }}>
+                <span className="pulse-dot" style={{ width: "6px", height: "6px" }}></span> Live Real-Time
+              </span>
+            ) : (
+              <span style={{ color: "#60A5FA", fontSize: "0.72rem", fontWeight: "700" }}>
+                📅 Past / Custom Event
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+            <button
+              type="button"
+              onClick={() => {
+                setTimingMode("now");
+                syncToCurrentDateTime();
+              }}
+              style={{
+                background: timingMode === "now" ? "rgba(16, 185, 129, 0.22)" : "rgba(15, 23, 42, 0.6)",
+                border: timingMode === "now" ? "1px solid #10B981" : "1px solid var(--border-color)",
+                color: timingMode === "now" ? "#34D399" : "var(--text-secondary)",
+                padding: "8px 10px",
+                borderRadius: "6px",
+                fontSize: "0.76rem",
+                fontWeight: "700",
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "6px",
+                transition: "all 0.2s"
+              }}
+            >
+              <span>⚡</span> Happening Now (Auto Clock)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTimingMode("custom")}
+              style={{
+                background: timingMode === "custom" ? "rgba(59, 130, 246, 0.22)" : "rgba(15, 23, 42, 0.6)",
+                border: timingMode === "custom" ? "1px solid #3B82F6" : "1px solid var(--border-color)",
+                color: timingMode === "custom" ? "#60A5FA" : "var(--text-secondary)",
+                padding: "8px 10px",
+                borderRadius: "6px",
+                fontSize: "0.76rem",
+                fontWeight: "700",
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "6px",
+                transition: "all 0.2s"
+              }}
+            >
+              <span>🕒</span> Past / Custom Event
+            </button>
+          </div>
+        </div>
+
         {/* Date */}
         <div className="form-group" style={{ margin: 0 }}>
-          <label className="form-label" style={{ fontSize: "0.76rem" }}>Date <span style={{ color: "#EF4444" }}>*</span></label>
-          <input type="date" className="form-select" value={dateStr} onChange={(e) => setDateStr(e.target.value)} />
+          <label className="form-label" style={{ fontSize: "0.76rem", display: "flex", justifyContent: "space-between" }}>
+            <span>Date <span style={{ color: "#EF4444" }}>*</span></span>
+            {timingMode === "now" && (
+              <span style={{ fontSize: "0.7rem", color: "#10B981" }}>(Auto-Set)</span>
+            )}
+          </label>
+          <input
+            type="date"
+            className="form-select"
+            value={dateStr}
+            disabled={timingMode === "now"}
+            onChange={(e) => setDateStr(e.target.value)}
+            style={{
+              opacity: timingMode === "now" ? 0.75 : 1,
+              background: timingMode === "now" ? "rgba(16, 185, 129, 0.08)" : "var(--bg-card)",
+              borderColor: timingMode === "now" ? "rgba(16, 185, 129, 0.3)" : "var(--border-color)",
+              cursor: timingMode === "now" ? "not-allowed" : "pointer"
+            }}
+          />
         </div>
 
         {/* Time */}
         <div className="form-group" style={{ margin: 0 }}>
-          <label className="form-label" style={{ fontSize: "0.76rem" }}>Time (Hour : Min) <span style={{ color: "#EF4444" }}>*</span></label>
+          <label className="form-label" style={{ fontSize: "0.76rem", display: "flex", justifyContent: "space-between" }}>
+            <span>Time (Hour : Min) <span style={{ color: "#EF4444" }}>*</span></span>
+            {timingMode === "now" && (
+              <span style={{ fontSize: "0.7rem", color: "#10B981" }}>(Live Clock)</span>
+            )}
+          </label>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
-            <input type="number" min="0" max="23" className="form-select" value={hour} onChange={(e) => setHour(parseInt(e.target.value))} placeholder="HH" />
-            <input type="number" min="0" max="59" className="form-select" value={minute} onChange={(e) => setMinute(parseInt(e.target.value))} placeholder="MM" />
+            <input
+              type="number"
+              min="0"
+              max="23"
+              className="form-select"
+              value={hour}
+              disabled={timingMode === "now"}
+              onChange={(e) => setHour(parseInt(e.target.value) || 0)}
+              placeholder="HH"
+              style={{
+                opacity: timingMode === "now" ? 0.75 : 1,
+                background: timingMode === "now" ? "rgba(16, 185, 129, 0.08)" : "var(--bg-card)",
+                borderColor: timingMode === "now" ? "rgba(16, 185, 129, 0.3)" : "var(--border-color)",
+                cursor: timingMode === "now" ? "not-allowed" : "text"
+              }}
+            />
+            <input
+              type="number"
+              min="0"
+              max="59"
+              className="form-select"
+              value={minute}
+              disabled={timingMode === "now"}
+              onChange={(e) => setMinute(parseInt(e.target.value) || 0)}
+              placeholder="MM"
+              style={{
+                opacity: timingMode === "now" ? 0.75 : 1,
+                background: timingMode === "now" ? "rgba(16, 185, 129, 0.08)" : "var(--bg-card)",
+                borderColor: timingMode === "now" ? "rgba(16, 185, 129, 0.3)" : "var(--border-color)",
+                cursor: timingMode === "now" ? "not-allowed" : "text"
+              }}
+            />
           </div>
         </div>
 
@@ -638,7 +958,7 @@ export default function PredictTab({ config, apiKey }) {
         className="btn-primary"
         style={{
           width: "100%",
-          marginTop: "12px",
+          marginTop: isWide ? "12px" : "auto",
           padding: "10px",
           fontSize: "0.92rem",
           opacity: !isInBengaluru(lat, lng) ? 0.55 : 1,
@@ -653,7 +973,7 @@ export default function PredictTab({ config, apiKey }) {
   );
 
   return (
-    <div style={{ maxWidth: "1550px", margin: "0 auto", paddingBottom: "60px" }}>
+    <div style={{ width: "100%", paddingBottom: "60px" }}>
 
       {/* ─────────────────────────────────────────────────────────────
           1. TOP BAR: Scenario Selector & Map Layout Mode Switcher
@@ -817,6 +1137,133 @@ export default function PredictTab({ config, apiKey }) {
         </div>
       )}
 
+      {/* 46-Column Ingestion Success Alert */}
+      {commitSuccessData && (
+        <div style={{
+          background: "linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(5, 150, 105, 0.22))",
+          border: "1px solid #10B981",
+          borderRadius: "12px",
+          padding: "14px 20px",
+          marginBottom: "20px",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          animation: "fadeIn 0.3s ease",
+          boxShadow: "0 8px 24px rgba(16, 185, 129, 0.15)"
+        }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+            <div style={{
+              width: "36px",
+              height: "36px",
+              borderRadius: "8px",
+              background: "rgba(16, 185, 129, 0.25)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0
+            }}>
+              <CheckCheck color="#34D399" size={22} />
+            </div>
+            <div>
+              <div style={{ fontWeight: "800", color: "#6EE7B7", fontSize: "0.95rem" }}>
+                ✓ Incident Committed to ASTRAM Dataset with All 46 Columns!
+              </div>
+              <div style={{ fontSize: "0.82rem", color: "#D1FAE5", marginTop: "3px" }}>
+                Incident ID: <strong>{commitSuccessData.event_id}</strong> • Total Dataset Records: <strong>{commitSuccessData.total_events_now}</strong>
+                {commitSuccessData.retrain_triggered ? " • 🔄 Background AI model retraining running with random 80/20 train/test split!" : ""}
+              </div>
+            </div>
+          </div>
+          <button
+            onClick={() => setCommitSuccessData(null)}
+            style={{
+              background: "rgba(255, 255, 255, 0.1)",
+              border: "none",
+              color: "#A7F3D0",
+              cursor: "pointer",
+              borderRadius: "6px",
+              padding: "6px",
+              display: "flex"
+            }}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      {/* ASTRAM 46-Column Data Ingestion & Model Learning Ribbon */}
+      {result && (
+        <div style={{
+          background: "linear-gradient(135deg, rgba(30, 58, 138, 0.35), rgba(76, 29, 149, 0.35))",
+          border: "1px solid rgba(139, 92, 246, 0.45)",
+          borderRadius: "12px",
+          padding: "14px 20px",
+          marginBottom: "20px",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: "14px",
+          boxShadow: "0 4px 20px rgba(0, 0, 0, 0.3)"
+        }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            <div style={{
+              width: "38px",
+              height: "38px",
+              borderRadius: "10px",
+              background: "linear-gradient(135deg, rgba(59, 130, 246, 0.3), rgba(139, 92, 246, 0.3))",
+              border: "1px solid rgba(167, 139, 250, 0.4)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0
+            }}>
+              <Database size={20} color="#C4B5FD" />
+            </div>
+            <div>
+              <div style={{ fontSize: "0.9rem", fontWeight: "800", color: "#F8FAFC", display: "flex", alignItems: "center", gap: "8px" }}>
+                <span>ASTRAM 46-Column Data Ingestion & Model Training</span>
+                <span style={{ fontSize: "0.68rem", background: "rgba(16, 185, 129, 0.2)", color: "#6EE7B7", border: "1px solid rgba(16, 185, 129, 0.4)", padding: "2px 8px", borderRadius: "10px", fontWeight: "700" }}>
+                  Ready for Ground Truth Intake
+                </span>
+              </div>
+              <div style={{ fontSize: "0.78rem", color: "#CBD5E1", marginTop: "3px" }}>
+                Prediction completed for <strong>{corridor}</strong>. Would you like to add this event to the official dataset and train the AI models?
+              </div>
+            </div>
+          </div>
+          <button
+            onClick={() => {
+              if (!closedDateTime) {
+                const startObj = new Date();
+                const endObj = new Date(startObj.getTime() + (result?.predicted_duration_minutes || 48) * 60000);
+                const endStr = `${endObj.getFullYear()}-${String(endObj.getMonth()+1).padStart(2,'0')}-${String(endObj.getDate()).padStart(2,'0')} ${String(endObj.getHours()).padStart(2,'0')}:${String(endObj.getMinutes()).padStart(2,'0')}:00`;
+                setClosedDateTime(endStr);
+              }
+              setShowCommitModal(true);
+            }}
+            style={{
+              padding: "9px 18px",
+              background: "linear-gradient(135deg, #2563EB, #7C3AED)",
+              border: "none",
+              borderRadius: "8px",
+              color: "#FFF",
+              fontSize: "0.84rem",
+              fontWeight: "700",
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              boxShadow: "0 4px 15px rgba(37, 99, 235, 0.35)",
+              transition: "transform 0.15s ease"
+            }}
+          >
+            <FileText size={16} />
+            <span>📝 Fill Leftover Details & Commit (46 Columns)</span>
+          </button>
+        </div>
+      )}
+
       {/* ─────────────────────────────────────────────────────────────
           2. INSTANT EXECUTIVE KPI TRIAGE RIBBON (Always visible when result is ready!)
          ───────────────────────────────────────────────────────────── */}
@@ -888,17 +1335,27 @@ export default function PredictTab({ config, apiKey }) {
         /* ─── WHEN MAP IS OPEN: Side-by-Side 2-Column Split ─── */
         <div style={{
           display: "grid",
-          gridTemplateColumns: "minmax(380px, 460px) minmax(0, 1fr)",
+          gridTemplateColumns: "minmax(380px, 1fr) minmax(0, 1.55fr)",
           gap: "20px",
-          alignItems: "start",
+          alignItems: "stretch",
           marginBottom: "24px"
         }}>
           {/* Left: Compact Incident Form */}
-          {renderIncidentForm(false)}
+          <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+            {renderIncidentForm(false)}
+          </div>
 
-          {/* Right: Tactical Google Map */}
-          <div className="map-card-container" style={{ position: "relative", zIndex: 1, marginBottom: 0 }}>
-            <div className="map-header">
+          {/* Right: Tactical Google Map (Expanded dynamically to match left column & meet bottom box) */}
+          <div className="map-card-container" style={{
+            position: "relative",
+            zIndex: 1,
+            marginBottom: 0,
+            display: "flex",
+            flexDirection: "column",
+            height: "100%",
+            boxSizing: "border-box"
+          }}>
+            <div className="map-header" style={{ flexShrink: 0 }}>
               <div className="map-header-title">
                 <Navigation size={18} color="#60A5FA" />
                 <span>
@@ -935,20 +1392,23 @@ export default function PredictTab({ config, apiKey }) {
               </div>
             </div>
 
-            <GoogleMapComponent
-              apiKey={apiKey}
-              incident={{
-                lat: parseFloat(lat),
-                lng: parseFloat(lng),
-                tier: result?.predicted_tier || null
-              }}
-              barricades={result?.barricades || []}
-              routes={result?.routes || []}
-              allocations={result?.allocations || []}
-              mode="tactical"
-              height="450px"
-              onLocationSelect={handleLocationSelect}
-            />
+            <div style={{ flex: 1, minHeight: "450px", display: "flex", flexDirection: "column", position: "relative" }}>
+              <GoogleMapComponent
+                apiKey={apiKey}
+                incident={{
+                  lat: parseFloat(lat),
+                  lng: parseFloat(lng),
+                  tier: result?.predicted_tier || null
+                }}
+                barricades={result?.barricades || []}
+                routes={result?.routes || []}
+                allocations={result?.allocations || []}
+                mode="tactical"
+                height="100%"
+                style={{ flex: 1, height: "100%", borderRadius: "0 0 14px 14px", border: "none" }}
+                onLocationSelect={handleLocationSelect}
+              />
+            </div>
           </div>
         </div>
       ) : (
@@ -1157,18 +1617,132 @@ export default function PredictTab({ config, apiKey }) {
                 </div>
               )}
 
-              {/* Public Broadcast Advisories */}
+              {/* Public Broadcast Advisories with Google Gemini LLM Integration */}
               {result.broadcast_advisories && (
-                <div className="metric-card">
-                  <h4 style={{ fontSize: "0.95rem", fontWeight: "700", marginBottom: "12px", display: "flex", alignItems: "center", gap: "8px" }}>
-                    <Share2 size={16} color="#F59E0B" />
-                    Automated Multi-Channel Citizen Broadcast Advisories
-                  </h4>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "14px" }}>
-                    {/* WhatsApp Alert */}
-                    <div style={{ background: "rgba(16, 185, 129, 0.08)", border: "1px solid rgba(16, 185, 129, 0.25)", borderRadius: "8px", padding: "12px" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-                        <span style={{ fontSize: "0.78rem", fontWeight: "700", color: "#34D399" }}>📱 WhatsApp Citizen Alert</span>
+                <div className="metric-card" style={{ padding: "20px", position: "relative" }}>
+                  {/* Card Header with Provider Badge & Action Buttons */}
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "10px", marginBottom: "16px", paddingBottom: "12px", borderBottom: "1px solid var(--border-color)" }}>
+                    <div>
+                      <h4 style={{ fontSize: "1.02rem", fontWeight: "800", color: "#F8FAFC", margin: 0, display: "flex", alignItems: "center", gap: "8px" }}>
+                        <Share2 size={18} color="#F59E0B" />
+                        Automated Multi-Channel Citizen Broadcast Advisories
+                      </h4>
+                      <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "4px", display: "flex", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                        <span>Real-time tactical communication synthesized for Bengaluru Traffic Police (BTP)</span>
+                        <span>•</span>
+                        {result.broadcast_advisories.llm_powered ? (
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", background: "linear-gradient(135deg, rgba(168,85,247,0.18), rgba(99,102,241,0.22))", border: "1px solid rgba(168,85,247,0.45)", color: "#D8B4FE", padding: "2px 8px", borderRadius: "4px", fontSize: "0.72rem", fontWeight: "700" }}>
+                            <Sparkles size={11} color="#C084FC" />
+                            {result.broadcast_advisories.model_name || "Google Gemini LLM"}
+                          </span>
+                        ) : (
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", background: "rgba(59,130,246,0.12)", border: "1px solid rgba(59,130,246,0.28)", color: "#93C5FD", padding: "2px 8px", borderRadius: "4px", fontSize: "0.72rem", fontWeight: "600" }}>
+                            <Zap size={11} color="#60A5FA" />
+                            {result.broadcast_advisories.model_name || "ASTER Tactical Engine"}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      <button
+                        onClick={handleRegenerateAdvisories}
+                        disabled={isRegeneratingAdvisories}
+                        className="btn-secondary"
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          fontSize: "0.76rem",
+                          fontWeight: "700",
+                          padding: "6px 12px",
+                          background: isRegeneratingAdvisories ? "rgba(168,85,247,0.25)" : "rgba(168,85,247,0.15)",
+                          border: "1px solid rgba(168,85,247,0.45)",
+                          color: "#E9D5FF",
+                          borderRadius: "6px",
+                          cursor: isRegeneratingAdvisories ? "wait" : "pointer"
+                        }}
+                        title="Generate refreshed, context-aware broadcast copy"
+                      >
+                        <RefreshCw size={13} className={isRegeneratingAdvisories ? "spin-icon" : ""} />
+                        {isRegeneratingAdvisories ? "Synthesizing with LLM..." : "✨ Regenerate Advisory"}
+                      </button>
+
+                      <button
+                        onClick={() => setShowKeyModal(prev => !prev)}
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "5px",
+                          fontSize: "0.76rem",
+                          fontWeight: "600",
+                          padding: "6px 10px",
+                          background: "rgba(255,255,255,0.05)",
+                          border: "1px solid rgba(255,255,255,0.15)",
+                          color: "#CBD5E1",
+                          borderRadius: "6px",
+                          cursor: "pointer"
+                        }}
+                        title="Configure or test Google Gemini API key"
+                      >
+                        <Key size={13} color={geminiStatus?.gemini_configured ? "#34D399" : "#F59E0B"} />
+                        <span>{geminiStatus?.gemini_configured ? "Gemini Key Active" : "Set Gemini Key"}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Gemini Key Config Drawer */}
+                  {showKeyModal && (
+                    <div style={{ background: "rgba(15, 23, 42, 0.95)", border: "1px solid rgba(168, 85, 247, 0.4)", borderRadius: "8px", padding: "14px 16px", marginBottom: "16px" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.85rem", fontWeight: "700", color: "#F8FAFC" }}>
+                          <Sparkles size={15} color="#C084FC" />
+                          <span>Google Gemini API Configuration</span>
+                        </div>
+                        <button
+                          onClick={() => setShowKeyModal(false)}
+                          style={{ background: "transparent", border: "none", color: "#94A3B8", cursor: "pointer", padding: "2px" }}
+                        >
+                          <X size={15} />
+                        </button>
+                      </div>
+                      <p style={{ fontSize: "0.76rem", color: "var(--text-muted)", margin: "0 0 10px 0", lineHeight: "1.4" }}>
+                        Power citizen broadcast messages using Google Gemini 2.0 / 1.5 Flash. Enter your Gemini API key (or add <code>GEMINI_API_KEY=...</code> to your <code>.env</code> file). Free API keys can be generated at Google AI Studio.
+                      </p>
+                      <div style={{ display: "flex", gap: "8px" }}>
+                        <input
+                          type="password"
+                          placeholder={geminiStatus?.gemini_configured ? "•••••••••••••••••••• (Key Configured)" : "AIzaSy..."}
+                          value={inputKey}
+                          onChange={(e) => setInputKey(e.target.value)}
+                          style={{ flex: 1, padding: "8px 12px", background: "rgba(0,0,0,0.4)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: "6px", color: "#FFF", fontSize: "0.8rem", fontFamily: "monospace" }}
+                        />
+                        <button
+                          onClick={handleSaveGeminiKey}
+                          style={{ padding: "8px 16px", background: "#7C3AED", color: "#FFF", border: "none", borderRadius: "6px", fontWeight: "700", fontSize: "0.8rem", cursor: "pointer" }}
+                        >
+                          Save Key
+                        </button>
+                      </div>
+                      {keySaveMsg && (
+                        <div style={{ marginTop: "6px", fontSize: "0.74rem", color: keySaveMsg.includes("✓") ? "#34D399" : "#F87171" }}>
+                          {keySaveMsg}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 4 Multi-Channel Cards Grid */}
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(270px, 1fr))", gap: "14px" }}>
+                    {/* Channel 1: WhatsApp Citizen Alert */}
+                    <div style={{ background: "rgba(16, 185, 129, 0.06)", border: "1px solid rgba(16, 185, 129, 0.28)", borderRadius: "8px", padding: "14px", display: "flex", flexDirection: "column" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px" }}>
+                        <div>
+                          <div style={{ fontSize: "0.82rem", fontWeight: "800", color: "#34D399", display: "flex", alignItems: "center", gap: "6px" }}>
+                            <span>📱</span> WhatsApp Citizen Alert
+                          </div>
+                          <div style={{ fontSize: "0.68rem", color: "#94A3B8" }}>Community & RWA Broadcast Network</div>
+                        </div>
                         <button
                           className="btn-copy"
                           onClick={() => copyToClipboard(result.broadcast_advisories.whatsapp, 'wa')}
@@ -1176,15 +1750,20 @@ export default function PredictTab({ config, apiKey }) {
                           <Copy size={12} /> {copySuccess === 'wa' ? "Copied!" : "Copy"}
                         </button>
                       </div>
-                      <pre style={{ fontSize: "0.75rem", color: "#E2E8F0", whiteSpace: "pre-wrap", fontFamily: "inherit", margin: 0, maxHeight: "90px", overflowY: "auto" }}>
+                      <pre style={{ fontSize: "0.74rem", color: "#E2E8F0", whiteSpace: "pre-wrap", fontFamily: "inherit", margin: 0, flex: 1, maxHeight: "140px", overflowY: "auto", lineHeight: "1.45" }}>
                         {result.broadcast_advisories.whatsapp}
                       </pre>
                     </div>
 
-                    {/* VMS Display Board */}
-                    <div style={{ background: "rgba(245, 158, 11, 0.08)", border: "1px solid rgba(245, 158, 11, 0.25)", borderRadius: "8px", padding: "12px" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-                        <span style={{ fontSize: "0.78rem", fontWeight: "700", color: "#FCD34D" }}>📟 VMS Highway Board</span>
+                    {/* Channel 2: VMS Highway Variable Message Signs */}
+                    <div style={{ background: "#020617", border: "1px solid rgba(245, 158, 11, 0.4)", borderRadius: "8px", padding: "14px", display: "flex", flexDirection: "column", boxShadow: "inset 0 0 15px rgba(245, 158, 11, 0.05)" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px" }}>
+                        <div>
+                          <div style={{ fontSize: "0.82rem", fontWeight: "800", color: "#FCD34D", display: "flex", alignItems: "center", gap: "6px" }}>
+                            <span>📟</span> VMS Highway Matrix Board
+                          </div>
+                          <div style={{ fontSize: "0.68rem", color: "#94A3B8" }}>Overhead LED Matrix (Max 28 chars/line)</div>
+                        </div>
                         <button
                           className="btn-copy"
                           onClick={() => copyToClipboard(result.broadcast_advisories.vms, 'vms')}
@@ -1192,15 +1771,24 @@ export default function PredictTab({ config, apiKey }) {
                           <Copy size={12} /> {copySuccess === 'vms' ? "Copied!" : "Copy"}
                         </button>
                       </div>
-                      <pre style={{ fontSize: "0.75rem", color: "#FCD34D", whiteSpace: "pre-wrap", fontFamily: "monospace", margin: 0, fontWeight: "bold" }}>
-                        {result.broadcast_advisories.vms}
-                      </pre>
+                      <div style={{ flex: 1, display: "flex", alignItems: "center", background: "#000", padding: "12px", borderRadius: "6px", border: "1px solid rgba(245, 158, 11, 0.25)" }}>
+                        <pre style={{ fontSize: "0.8rem", color: "#FBBF24", whiteSpace: "pre-wrap", fontFamily: "'Courier New', Courier, monospace", margin: 0, fontWeight: "900", letterSpacing: "0.08em", lineHeight: "1.5" }}>
+                          {result.broadcast_advisories.vms}
+                        </pre>
+                      </div>
                     </div>
 
-                    {/* Twitter / X */}
-                    <div style={{ background: "rgba(56, 189, 248, 0.08)", border: "1px solid rgba(56, 189, 248, 0.25)", borderRadius: "8px", padding: "12px" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-                        <span style={{ fontSize: "0.78rem", fontWeight: "700", color: "#38BDF8" }}>🐦 Twitter / X Feed</span>
+                    {/* Channel 3: Twitter / X Feed */}
+                    <div style={{ background: "rgba(56, 189, 248, 0.06)", border: "1px solid rgba(56, 189, 248, 0.28)", borderRadius: "8px", padding: "14px", display: "flex", flexDirection: "column" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px" }}>
+                        <div>
+                          <div style={{ fontSize: "0.82rem", fontWeight: "800", color: "#38BDF8", display: "flex", alignItems: "center", gap: "6px" }}>
+                            <span>🐦</span> Twitter / X Dispatch
+                          </div>
+                          <div style={{ fontSize: "0.68rem", color: "#94A3B8" }}>
+                            @blrcitytraffic Official • {(result.broadcast_advisories.twitter || "").length}/280 chars
+                          </div>
+                        </div>
                         <button
                           className="btn-copy"
                           onClick={() => copyToClipboard(result.broadcast_advisories.twitter, 'tw')}
@@ -1208,9 +1796,30 @@ export default function PredictTab({ config, apiKey }) {
                           <Copy size={12} /> {copySuccess === 'tw' ? "Copied!" : "Copy"}
                         </button>
                       </div>
-                      <pre style={{ fontSize: "0.75rem", color: "#E2E8F0", whiteSpace: "pre-wrap", fontFamily: "inherit", margin: 0, maxHeight: "90px", overflowY: "auto" }}>
+                      <pre style={{ fontSize: "0.74rem", color: "#E2E8F0", whiteSpace: "pre-wrap", fontFamily: "inherit", margin: 0, flex: 1, maxHeight: "140px", overflowY: "auto", lineHeight: "1.45" }}>
                         {result.broadcast_advisories.twitter}
                       </pre>
+                    </div>
+
+                    {/* Channel 4: FM Radio & Megaphone PA */}
+                    <div style={{ background: "rgba(168, 85, 247, 0.06)", border: "1px solid rgba(168, 85, 247, 0.28)", borderRadius: "8px", padding: "14px", display: "flex", flexDirection: "column" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px" }}>
+                        <div>
+                          <div style={{ fontSize: "0.82rem", fontWeight: "800", color: "#C084FC", display: "flex", alignItems: "center", gap: "6px" }}>
+                            <Volume2 size={14} color="#C084FC" /> FM Radio & Megaphone
+                          </div>
+                          <div style={{ fontSize: "0.68rem", color: "#94A3B8" }}>15-Sec Spoken Traffic RJ Flash & Patrol PA</div>
+                        </div>
+                        <button
+                          className="btn-copy"
+                          onClick={() => copyToClipboard(result.broadcast_advisories.radio, 'radio')}
+                        >
+                          <Copy size={12} /> {copySuccess === 'radio' ? "Copied!" : "Copy"}
+                        </button>
+                      </div>
+                      <div style={{ fontSize: "0.74rem", color: "#E2E8F0", fontStyle: "italic", margin: 0, flex: 1, maxHeight: "140px", overflowY: "auto", lineHeight: "1.45" }}>
+                        "{result.broadcast_advisories.radio || (result.broadcast_advisories.whatsapp ? "BTP Alert: Please take alternative routes around " + corridor : "Live advisory script active.")}"
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1225,6 +1834,471 @@ export default function PredictTab({ config, apiKey }) {
           <p style={{ fontSize: "0.85rem", color: "var(--text-muted)", maxWidth: "560px", margin: "0 auto" }}>
             Click "⚡ Run ASTER AI Pipeline" in the form above or pick a scenario from the dropdown to compute the 10-attribute forecast and BTP dispatch.
           </p>
+        </div>
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────
+          4. INTERACTIVE POPUP PROMPT: ADD TO DATASET & RETRAIN MODEL
+         ───────────────────────────────────────────────────────────── */}
+      {showCommitPrompt && (
+        <div style={{
+          position: "fixed",
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          background: "rgba(3, 7, 18, 0.78)",
+          backdropFilter: "blur(6px)",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          zIndex: 9999,
+          padding: "20px"
+        }}>
+          <div style={{
+            background: "linear-gradient(135deg, #1E293B, #0F172A)",
+            border: "1px solid rgba(59, 130, 246, 0.45)",
+            borderRadius: "16px",
+            padding: "28px 30px",
+            maxWidth: "540px",
+            width: "100%",
+            boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.8), 0 0 35px rgba(59, 130, 246, 0.25)",
+            animation: "fadeIn 0.25s ease-out"
+          }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "14px", marginBottom: "16px" }}>
+              <div style={{
+                width: "46px",
+                height: "46px",
+                borderRadius: "12px",
+                background: "linear-gradient(135deg, rgba(59, 130, 246, 0.25), rgba(139, 92, 246, 0.25))",
+                border: "1px solid rgba(147, 197, 253, 0.4)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0
+              }}>
+                <Database size={24} color="#60A5FA" />
+              </div>
+              <div>
+                <h3 style={{ fontSize: "1.15rem", fontWeight: "800", color: "#F8FAFC", margin: 0 }}>
+                  Add Event to Dataset & Retrain Model?
+                </h3>
+                <span style={{ fontSize: "0.78rem", color: "#93C5FD", fontWeight: "600" }}>
+                  ASTRAM 46-Column Data Ingestion & Model Learning
+                </span>
+              </div>
+            </div>
+
+            <p style={{ fontSize: "0.88rem", color: "#CBD5E1", lineHeight: "1.55", marginBottom: "18px" }}>
+              ASTER has computed the tactical impact triage and dispatch response for <strong style={{ color: "#FFF" }}>{corridor}</strong>.
+              <br /><br />
+              Would you like to add this event to the dataset and train the machine learning models with it? Complete the remaining leftover police fields to finish all <strong>46 ASTRAM columns</strong>.
+            </p>
+
+            <div style={{
+              background: "rgba(0, 0, 0, 0.3)",
+              borderRadius: "10px",
+              padding: "12px 16px",
+              marginBottom: "20px",
+              border: "1px solid rgba(255, 255, 255, 0.08)",
+              fontSize: "0.78rem",
+              color: "#94A3B8",
+              display: "flex",
+              flexDirection: "column",
+              gap: "6px"
+            }}>
+              <div>📍 <strong>Location:</strong> {address}</div>
+              <div>🚨 <strong>Cause / Tier:</strong> {cause} • <span style={{ color: result?.predicted_tier === 'High' ? '#EF4444' : '#F59E0B', fontWeight: '700' }}>{result?.predicted_tier || priority} Impact</span></div>
+              <div>⏱️ <strong>Est. Resolution:</strong> ~{result?.predicted_duration_minutes || 48} mins ({result?.officers_deployed || 4} BTP Officers)</div>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+              <button
+                onClick={() => setShowCommitPrompt(false)}
+                style={{
+                  padding: "9px 18px",
+                  background: "rgba(255, 255, 255, 0.06)",
+                  border: "1px solid rgba(255, 255, 255, 0.15)",
+                  color: "#94A3B8",
+                  borderRadius: "8px",
+                  fontSize: "0.85rem",
+                  fontWeight: "600",
+                  cursor: "pointer"
+                }}
+              >
+                No, Just Viewing
+              </button>
+              <button
+                onClick={() => {
+                  setShowCommitPrompt(false);
+                  setShowCommitModal(true);
+                }}
+                style={{
+                  padding: "9px 20px",
+                  background: "linear-gradient(135deg, #2563EB, #7C3AED)",
+                  border: "none",
+                  color: "#FFF",
+                  borderRadius: "8px",
+                  fontSize: "0.85rem",
+                  fontWeight: "700",
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  boxShadow: "0 4px 15px rgba(37, 99, 235, 0.35)"
+                }}
+              >
+                <FileText size={16} />
+                <span>Yes, Fill Leftover Details (46 Columns)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────
+          5. COMPLETE 46-COLUMN POLICE INCIDENT INTAKE & RETRAIN MODAL
+         ───────────────────────────────────────────────────────────── */}
+      {showCommitModal && (
+        <div style={{
+          position: "fixed",
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          background: "rgba(3, 7, 18, 0.85)",
+          backdropFilter: "blur(8px)",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          zIndex: 10000,
+          padding: "20px"
+        }}>
+          <div style={{
+            background: "#0F172A",
+            border: "1px solid rgba(59, 130, 246, 0.45)",
+            borderRadius: "16px",
+            maxWidth: "850px",
+            width: "100%",
+            maxHeight: "92vh",
+            display: "flex",
+            flexDirection: "column",
+            boxShadow: "0 25px 60px -15px rgba(0, 0, 0, 0.85), 0 0 40px rgba(59, 130, 246, 0.25)",
+            overflow: "hidden"
+          }}>
+            {/* Modal Header */}
+            <div style={{
+              padding: "18px 24px",
+              background: "linear-gradient(135deg, #1E293B, #0F172A)",
+              borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center"
+            }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                <div style={{
+                  width: "40px",
+                  height: "40px",
+                  borderRadius: "10px",
+                  background: "rgba(59, 130, 246, 0.18)",
+                  border: "1px solid rgba(59, 130, 246, 0.35)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center"
+                }}>
+                  <Database size={22} color="#60A5FA" />
+                </div>
+                <div>
+                  <h3 style={{ fontSize: "1.1rem", fontWeight: "800", color: "#F8FAFC", margin: 0 }}>
+                    Police Incident Entry & Continuous Model Retraining
+                  </h3>
+                  <span style={{ fontSize: "0.75rem", color: "#94A3B8" }}>
+                    Complete the remaining leftover police fields to finish all 46 ASTRAM columns and commit to training
+                  </span>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowCommitModal(false)}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  color: "#94A3B8",
+                  cursor: "pointer",
+                  padding: "6px",
+                  borderRadius: "6px",
+                  display: "flex"
+                }}
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Modal Scrollable Body */}
+            <div style={{ padding: "20px 24px", overflowY: "auto", flex: 1 }}>
+              {/* Pre-filled Incident Summary Section */}
+              <div style={{
+                background: "rgba(30, 41, 59, 0.5)",
+                border: "1px solid rgba(255, 255, 255, 0.08)",
+                borderRadius: "10px",
+                padding: "12px 16px",
+                marginBottom: "18px"
+              }}>
+                <div style={{ fontSize: "0.74rem", fontWeight: "700", color: "#93C5FD", marginBottom: "8px", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  ✓ Pre-Populated from Prediction Model (38 Columns Satisfied)
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "8px", fontSize: "0.78rem" }}>
+                  <div><span style={{ color: "var(--text-muted)" }}>Corridor:</span> <strong style={{ color: "#F1F5F9" }}>{corridor}</strong></div>
+                  <div><span style={{ color: "var(--text-muted)" }}>Junction:</span> <strong style={{ color: "#F1F5F9" }}>{junction}</strong></div>
+                  <div><span style={{ color: "var(--text-muted)" }}>Station / Zone:</span> <strong style={{ color: "#F1F5F9" }}>{policeStation} ({zone})</strong></div>
+                  <div><span style={{ color: "var(--text-muted)" }}>Cause / Event:</span> <strong style={{ color: "#F1F5F9" }}>{cause} ({eventType})</strong></div>
+                  <div><span style={{ color: "var(--text-muted)" }}>Vehicle:</span> <strong style={{ color: "#F1F5F9" }}>{vehType}</strong></div>
+                  <div><span style={{ color: "var(--text-muted)" }}>Start Time:</span> <strong style={{ color: "#F1F5F9" }}>{dateStr} {hour}:{minute}</strong></div>
+                  <div><span style={{ color: "var(--text-muted)" }}>Predicted Tier:</span> <strong style={{ color: result?.predicted_tier === 'High' ? '#EF4444' : '#F59E0B' }}>{result?.predicted_tier || priority} Impact</strong></div>
+                  <div><span style={{ color: "var(--text-muted)" }}>GPS:</span> <strong style={{ color: "#F1F5F9" }}>{lat.toFixed(4)}, {lng.toFixed(4)}</strong></div>
+                </div>
+              </div>
+
+              {/* Leftover Police Form Grid (8 Remaining Fields) */}
+              <div style={{ marginBottom: "16px" }}>
+                <div style={{ fontSize: "0.82rem", fontWeight: "700", color: "#F8FAFC", marginBottom: "12px", display: "flex", alignItems: "center", gap: "6px" }}>
+                  <Shield size={16} color="#38BDF8" />
+                  <span>Leftover Police Officer Post-Incident Fields (Completing 46 ASTRAM Columns)</span>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px" }}>
+                  {/* Field 1: Officer KGID */}
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label" style={{ fontSize: "0.76rem" }}>
+                      Officer KGID / Badge # <span style={{ color: "#EF4444" }}>*</span>
+                    </label>
+                    <input
+                      type="text"
+                      className="form-select"
+                      value={officerKgid}
+                      onChange={(e) => setOfficerKgid(e.target.value)}
+                      placeholder="e.g. KGID-94812"
+                    />
+                    <span style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>Personnel identification of investigating/reporting officer</span>
+                  </div>
+
+                  {/* Field 2: Vehicle Registration Number */}
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label" style={{ fontSize: "0.76rem" }}>
+                      Vehicle Registration No. (veh_no) <span style={{ color: "#EF4444" }}>*</span>
+                    </label>
+                    <input
+                      type="text"
+                      className="form-select"
+                      value={vehNo}
+                      onChange={(e) => setVehNo(e.target.value)}
+                      placeholder="e.g. KA-04-MF-8821"
+                    />
+                    <span style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>Registration plate of the primary vehicle involved</span>
+                  </div>
+
+                  {/* Field 3: Clearance / Closed Datetime */}
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label" style={{ fontSize: "0.76rem" }}>
+                      Incident Clearance Datetime (closed_datetime) <span style={{ color: "#EF4444" }}>*</span>
+                    </label>
+                    <input
+                      type="text"
+                      className="form-select"
+                      value={closedDateTime}
+                      onChange={(e) => setClosedDateTime(e.target.value)}
+                      placeholder="YYYY-MM-DD HH:MM:SS"
+                    />
+                    <span style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>Time when road was completely cleared and normal flow resumed</span>
+                  </div>
+
+                  {/* Field 4: Final Incident Status */}
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label" style={{ fontSize: "0.76rem" }}>
+                      Incident Status (status) <span style={{ color: "#EF4444" }}>*</span>
+                    </label>
+                    <select
+                      className="form-select"
+                      value={incidentStatus}
+                      onChange={(e) => setIncidentStatus(e.target.value)}
+                    >
+                      <option value="closed">closed — Case Fully Cleared & Recorded</option>
+                      <option value="resolved">resolved — Resolved On Scene</option>
+                    </select>
+                    <span style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>Official BTP resolution status for the 46-column record</span>
+                  </div>
+
+                  {/* Field 5: Breakdown / Cause Reason */}
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label" style={{ fontSize: "0.76rem" }}>
+                      Breakdown / Failure Reason (reason_breakdown)
+                    </label>
+                    <select
+                      className="form-select"
+                      value={reasonBreakdown}
+                      onChange={(e) => setReasonBreakdown(e.target.value)}
+                    >
+                      <option value="Mechanical Transmission Failure">Mechanical Transmission Failure</option>
+                      <option value="Brake System Failure">Brake System Failure</option>
+                      <option value="Tire Puncture / Blowout">Tire Puncture / Blowout</option>
+                      <option value="Engine Overheating / Stall">Engine Overheating / Stall</option>
+                      <option value="Multi-Vehicle Collision Damage">Multi-Vehicle Collision Damage</option>
+                      <option value="Waterlogging / Flooding Obstruction">Waterlogging / Flooding Obstruction</option>
+                      <option value="Civil Excavation / Utility Cut">Civil Excavation / Utility Cut</option>
+                      <option value="Driver Error / Traffic Infraction">Driver Error / Traffic Infraction</option>
+                      <option value="None / Not Applicable">None / Not Applicable</option>
+                    </select>
+                  </div>
+
+                  {/* Field 6: Cargo Material */}
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label" style={{ fontSize: "0.76rem" }}>
+                      Cargo / Payload Material (cargo_material)
+                    </label>
+                    <select
+                      className="form-select"
+                      value={cargoMaterial}
+                      onChange={(e) => setCargoMaterial(e.target.value)}
+                    >
+                      <option value="None (Passenger Vehicle)">None (Passenger Vehicle)</option>
+                      <option value="Commercial Goods / FMCG">Commercial Goods / FMCG</option>
+                      <option value="Construction Sand / Cement / Steel">Construction Sand / Cement / Steel</option>
+                      <option value="Agricultural Produce / Perishables">Agricultural Produce / Perishables</option>
+                      <option value="Fuel / Chemical / Flammable Tanker">Fuel / Chemical / Flammable Tanker</option>
+                      <option value="E-Commerce Courier / Parcels">E-Commerce Courier / Parcels</option>
+                      <option value="Empty Carrier">Empty Carrier</option>
+                    </select>
+                  </div>
+
+                  {/* Field 7: Assigned Police Dispatch Unit */}
+                  <div className="form-group" style={{ margin: 0, gridColumn: "span 2" }}>
+                    <label className="form-label" style={{ fontSize: "0.76rem" }}>
+                      Assigned Police Patrol Unit (assigned_to_police_id)
+                    </label>
+                    <input
+                      type="text"
+                      className="form-select"
+                      value={assignedPoliceId}
+                      onChange={(e) => setAssignedPoliceId(e.target.value)}
+                      placeholder="e.g. BTP-PATROL-04 or PSI-TRAFFIC-SOUTH"
+                    />
+                  </div>
+
+                  {/* Field 8: Police Officer Comments & Scene Report */}
+                  <div className="form-group" style={{ margin: 0, gridColumn: "span 2" }}>
+                    <label className="form-label" style={{ fontSize: "0.76rem" }}>
+                      Police Scene Report & Officer Comments (comment) <span style={{ color: "#EF4444" }}>*</span>
+                    </label>
+                    <textarea
+                      className="form-select"
+                      rows={2}
+                      value={policeComment}
+                      onChange={(e) => setPoliceComment(e.target.value)}
+                      placeholder="Enter field clearance summary, tow vehicle action, diversion status, and final remarks..."
+                      style={{ resize: "vertical", minHeight: "60px", fontFamily: "inherit" }}
+                    />
+                    <span style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>Permanent operational remarks stored in the BTP repository</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Retraining Toggle Box */}
+              <div style={{
+                background: "linear-gradient(135deg, rgba(37, 99, 235, 0.1), rgba(124, 58, 237, 0.1))",
+                border: "1px solid rgba(124, 58, 237, 0.35)",
+                borderRadius: "10px",
+                padding: "14px 18px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "14px"
+              }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                  <Cpu size={22} color="#A78BFA" style={{ flexShrink: 0 }} />
+                  <div>
+                    <div style={{ fontSize: "0.86rem", fontWeight: "700", color: "#F8FAFC" }}>
+                      Retrain Machine Learning Models with New Ground Truth
+                    </div>
+                    <div style={{ fontSize: "0.74rem", color: "#CBD5E1" }}>
+                      Executes background retraining with 80/20 random stratified split across LightGBM and Random Forest to assimilate this newly closed incident.
+                    </div>
+                  </div>
+                </div>
+                <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", flexShrink: 0 }}>
+                  <input
+                    type="checkbox"
+                    checked={triggerRetrain}
+                    onChange={(e) => setTriggerRetrain(e.target.checked)}
+                    style={{ width: "18px", height: "18px", accentColor: "#7C3AED", cursor: "pointer" }}
+                  />
+                  <span style={{ fontSize: "0.82rem", fontWeight: "700", color: triggerRetrain ? "#C084FC" : "#94A3B8" }}>
+                    {triggerRetrain ? "Auto Retrain: ON" : "Retrain: OFF"}
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            {/* Modal Footer Buttons */}
+            <div style={{
+              padding: "14px 24px",
+              background: "rgba(15, 23, 42, 0.95)",
+              borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center"
+            }}>
+              <div style={{ fontSize: "0.75rem", color: "#64748B" }}>
+                Target Files: <code>data/bengaluru_traffic_events.csv</code> (All 46 Columns)
+              </div>
+              <div style={{ display: "flex", gap: "10px" }}>
+                <button
+                  onClick={() => setShowCommitModal(false)}
+                  disabled={commitSubmitting}
+                  style={{
+                    padding: "8px 16px",
+                    background: "rgba(255, 255, 255, 0.06)",
+                    border: "1px solid rgba(255, 255, 255, 0.15)",
+                    color: "#94A3B8",
+                    borderRadius: "8px",
+                    fontSize: "0.84rem",
+                    fontWeight: "600",
+                    cursor: "pointer"
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleCommitIncident}
+                  disabled={commitSubmitting}
+                  style={{
+                    padding: "8px 20px",
+                    background: "linear-gradient(135deg, #10B981, #059669)",
+                    border: "none",
+                    color: "#FFF",
+                    borderRadius: "8px",
+                    fontSize: "0.84rem",
+                    fontWeight: "700",
+                    cursor: commitSubmitting ? "wait" : "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "8px",
+                    boxShadow: "0 4px 15px rgba(16, 185, 129, 0.3)"
+                  }}
+                >
+                  {commitSubmitting ? (
+                    <>
+                      <RefreshCw size={15} className="spin-icon" />
+                      <span>Writing 46 Columns & Retraining...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check size={16} />
+                      <span>💾 Commit 46 Columns & {triggerRetrain ? "Train Model" : "Save Record"}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

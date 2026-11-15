@@ -68,6 +68,7 @@ export default function GoogleMapComponent({
   allocations = EMPTY_ARRAY,
   mode = "density",
   height = "520px",
+  style = null,
   onLocationSelect = null
 }) {
   const mapRef = useRef(null);
@@ -333,6 +334,18 @@ export default function GoogleMapComponent({
       console.error("Map initialization failed", err);
     }
   }, [isLoaded, center?.lat, center?.lng, zoom]);
+
+  // Handle dynamic map resize when parent container stretches
+  useEffect(() => {
+    if (!mapInstance || !mapRef.current) return;
+    const observer = new ResizeObserver(() => {
+      if (window.google && window.google.maps && mapInstance) {
+        window.google.maps.event.trigger(mapInstance, 'resize');
+      }
+    });
+    observer.observe(mapRef.current);
+    return () => observer.disconnect();
+  }, [mapInstance]);
 
   // Keep latest onLocationSelect callback in ref to prevent listener thrashing
   useEffect(() => {
@@ -764,7 +777,19 @@ export default function GoogleMapComponent({
   }, [mapInstance, mode, incident?.lat, incident?.lng, incident?.tier, incident?.cause, incident?.corridor, barricades, routes, allocations]);
 
   return (
-    <div style={{ position: "relative", width: "100%", height: height, borderRadius: "12px", overflow: "hidden", border: "1px solid rgba(59,130,246,0.3)" }}>
+    <div style={{
+      position: "relative",
+      width: "100%",
+      height: height || "100%",
+      flex: height === "100%" ? 1 : undefined,
+      minHeight: height === "100%" ? 0 : undefined,
+      display: "flex",
+      flexDirection: "column",
+      borderRadius: "12px",
+      overflow: "hidden",
+      border: "1px solid rgba(59,130,246,0.3)",
+      ...(style || {})
+    }}>
       {/* Tactical Google Maps Search Bar */}
       {mode === "tactical" && (
         <div style={{
@@ -1092,7 +1117,7 @@ export default function GoogleMapComponent({
         </div>
       )}
 
-      <div ref={mapRef} style={{ width: "100%", height: "100%", background: "#0F1729" }} />
+      <div ref={mapRef} style={{ width: "100%", height: "100%", flex: 1, minHeight: 0, background: "#0F1729" }} />
     </div>
   );
 }

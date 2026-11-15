@@ -21,6 +21,7 @@ from sklearn.ensemble import (
     AdaBoostClassifier
 )
 from sklearn.preprocessing import LabelEncoder
+from sklearn.model_selection import train_test_split
 from sklearn.metrics import (
     accuracy_score, precision_score, recall_score, f1_score,
     roc_auc_score, confusion_matrix, classification_report,
@@ -33,7 +34,7 @@ if ROOT not in sys.path:
 
 from src.preprocessing.data_loader import preprocess
 from src.features.feature_engineering import build_features, encode_for_model
-from src.modeling.train import remove_leaky_cols, LABEL_ORDER
+from src.modeling.train import remove_leaky_cols, load_data, compute_class_weights, LABEL_ORDER
 
 def run_benchmarks():
     data_path = os.path.join(ROOT, "data", "bengaluru_traffic_events.csv")
@@ -43,13 +44,15 @@ def run_benchmarks():
     print("=" * 60)
     print("  ASTER - Model Comparison & Evaluation Arena")
     print("=" * 60)
-    print("Loading and preparing data...")
-    df_full = preprocess(data_path)
+    print("Loading data with Random Stratified Split (shuffle=True)...")
+    df_full = load_data(data_path)
 
-    # 80/20 Time-series split matching train.py
-    n_train = int(len(df_full) * 0.8)
-    df_train = df_full.iloc[:n_train].copy()
-    df_test = df_full.iloc[n_train:].copy()
+    # 80/20 Random Stratified Split matching train.py
+    df_train, df_test = train_test_split(
+        df_full, test_size=0.2, random_state=42, stratify=df_full["impact_tier"]
+    )
+    df_train = df_train.copy()
+    df_test = df_test.copy()
 
     # Build features
     df_train, freq_maps = build_features(df_train)

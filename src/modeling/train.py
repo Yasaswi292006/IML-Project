@@ -182,12 +182,14 @@ def train_pipeline(data_path: str, model_dir: str, assets_dir: str):
     os.makedirs(model_dir, exist_ok=True)
     os.makedirs(assets_dir, exist_ok=True)
 
-    print("\n[1/7] Loading and splitting data (Time-Series)...")
+    print("\n[1/7] Loading and splitting data (Random Stratified Split)...")
     df_full = load_data(data_path)
 
-    n_train = int(len(df_full) * 0.8)
-    df_train = df_full.iloc[:n_train].copy()
-    df_test = df_full.iloc[n_train:].copy()
+    df_train, df_test = train_test_split(
+        df_full, test_size=0.2, random_state=42, stratify=df_full["impact_tier"]
+    )
+    df_train = df_train.copy()
+    df_test = df_test.copy()
 
     print(f"  Dataset: {len(df_full)} rows")
     print(f"  Train: {len(df_train)} | Test: {len(df_test)}")

@@ -12,15 +12,15 @@
     "roc_auc": 1.0
   },
   "eis": {
-    "mae": 0.0021,
-    "rmse": 0.0108,
-    "r2": 0.9967
+    "mae": 0.0027,
+    "rmse": 0.0187,
+    "r2": 0.99
   },
   "resolution": {
-    "log_mae": 1.2716,
-    "log_rmse": 1.7735,
-    "r2": 0.5326,
-    "original_mae_min": 5799.76,
-    "original_rmse_min": 19440.4
+    "log_mae": 1.3116,
+    "log_rmse": 1.7998,
+    "r2": 0.5272,
+    "original_mae_min": 5225.45,
+    "original_rmse_min": 17373.35
   }
 }

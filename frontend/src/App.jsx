@@ -182,35 +182,6 @@ export default function App() {
       <div className="app-body">
         {/* Left Sidebar (ChatGPT-style toggle & smooth collapse) */}
         <aside className={`sidebar ${sidebarOpen ? "" : "collapsed"}`}>
-          {/* Sidebar Header with Quick Close Button */}
-          <div className="brand-header">
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <img
-                src="/logo.png"
-                alt="ASTER Logo"
-                style={{
-                  width: "32px",
-                  height: "32px",
-                  objectFit: "contain",
-                  borderRadius: "6px"
-                }}
-              />
-              <div>
-                <div className="brand-title" style={{ fontSize: "1.1rem" }}>ASTER</div>
-                <div className="brand-subtitle" style={{ fontSize: "0.68rem" }}>Decision Support</div>
-              </div>
-            </div>
-
-            <button
-              onClick={() => setSidebarOpen(false)}
-              className="sidebar-toggle-btn"
-              style={{ width: "30px", height: "30px", padding: 0 }}
-              title="Close sidebar"
-            >
-              <PanelLeftClose size={16} />
-            </button>
-          </div>
-
           {/* Navigation Menu with Real Page Links */}
           <div className="nav-menu">
             {NAV_PAGES.map((page) => {
